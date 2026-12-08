@@ -6,7 +6,7 @@ ENV NODE_ENV=production \
     MONGOMS_DISABLE_POSTINSTALL=1
 
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm install --omit=dev --no-audit --no-fund
 
 COPY . .
 
