@@ -2,7 +2,7 @@ const User = require('../models/User');
 const AuthSession = require('../models/AuthSession');
 const generateToken = require('../utils/generateToken');
 const { findLegacyUser, readAccessToken } = require('../middleware/authMiddleware');
-const { findCookieSession, revokeCookie, startSession, renewSession, clearSessionCookie } = require('../services/authSession');
+const { findCookieSession, revokeCookie, startSession, startAdminSession, adminSessionSeconds, renewSession, clearSessionCookie } = require('../services/authSession');
 const { detectLocation } = require('../services/locationService');
 const { getExchangeRate } = require('../services/currencyService');
 
@@ -61,6 +61,8 @@ const authUser = async (req, res) => {
     const user = await User.findOne({ email });
 
     if (user && (await user.matchPassword(password))) {
+      if (user.role === 'admin') return res.status(403).json({ message: 'Use the admin sign-in page.' });
+
       // 1. Detect client IP
       const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress;
       
@@ -94,13 +96,33 @@ const authUser = async (req, res) => {
   }
 };
 
+const authAdmin = async (req, res) => {
+  const { email, password } = req.body || {};
+  if (typeof email !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ message: 'Enter your admin email and password.' });
+  }
+  const user = await User.findOne({ email, role: 'admin' });
+  if (!user || !(await user.matchPassword(password))) {
+    return res.status(401).json({ message: 'Invalid admin email or password.' });
+  }
+  const session = await startAdminSession(user);
+  res.set('Cache-Control', 'no-store');
+  res.json({ ...profile(user), token: generateToken(user.id, session.id, adminSessionSeconds), expiresAt: session.expiresAt });
+};
+
+const logoutAdmin = async (req, res) => {
+  const token = readAccessToken(req);
+  if (token?.sid) await AuthSession.deleteOne({ _id: token.sid, userId: token.id, adminOnly: true });
+  res.sendStatus(204);
+};
+
 // @desc    Logout user / clear token
 // @route   POST /api/auth/logout
 // @access  Private
 const logoutUser = async (req, res) => {
   await revokeCookie(req);
   const token = readAccessToken(req);
-  if (token?.sid) await AuthSession.deleteOne({ _id: token.sid, userId: token.id });
+  if (token?.sid) await AuthSession.deleteOne({ _id: token.sid, userId: token.id, adminOnly: { $ne: true } });
   clearSessionCookie(req, res);
   res.status(200).json({ message: 'Logged out successfully' });
 };
@@ -110,7 +132,7 @@ const restoreSession = async (req, res) => {
   const session = await findCookieSession(req);
   if (session) {
     const user = await User.findById(session.userId).select('-password');
-    if (user && await renewSession(req, res, session, user)) {
+    if (user && user.role !== 'admin' && await renewSession(req, res, session)) {
       return res.json({ ...profile(user), token: generateToken(user.id, session.id) });
     }
   } else {
@@ -136,7 +158,7 @@ const forgotPassword = async (req, res) => {
   const { email } = req.body;
   try {
     const user = await User.findOne({ email });
-    if (!user) {
+    if (!user || user.role === 'admin') {
       return res.status(404).json({ message: 'No user found with that email' });
     }
 
@@ -167,6 +189,7 @@ const resetPassword = async (req, res) => {
     const user = await User.findOne({
       resetPasswordToken: resetToken,
       resetPasswordExpire: { $gt: Date.now() },
+      role: { $ne: 'admin' },
     });
 
     if (!user) {
@@ -187,4 +210,4 @@ const resetPassword = async (req, res) => {
   }
 };
 
-module.exports = { registerUser, authUser, logoutUser, restoreSession, getUserProfile, forgotPassword, resetPassword };
+module.exports = { registerUser, authUser, authAdmin, logoutUser, logoutAdmin, restoreSession, getUserProfile, forgotPassword, resetPassword };

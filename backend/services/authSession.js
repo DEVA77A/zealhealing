@@ -3,6 +3,7 @@ const AuthSession = require('../models/AuthSession');
 
 const cookieName = 'zeal_session';
 const day = 24 * 60 * 60 * 1000;
+const adminSessionSeconds = 2 * 60 * 60;
 const cookieOptions = req => ({ httpOnly: true, secure: req.secure, sameSite: 'strict', path: '/api' });
 const hashToken = token => createHash('sha256').update(token).digest('hex');
 
@@ -15,12 +16,12 @@ const readSessionCookie = (req) => {
 
 const findCookieSession = (req) => {
   const token = readSessionCookie(req);
-  return token ? AuthSession.findOne({ tokenHash: hashToken(token), expiresAt: { $gt: new Date() } }) : null;
+  return token ? AuthSession.findOne({ tokenHash: hashToken(token), adminOnly: { $ne: true }, expiresAt: { $gt: new Date() } }) : null;
 };
 
 const revokeCookie = async (req) => {
   const token = readSessionCookie(req);
-  if (token) await AuthSession.deleteOne({ tokenHash: hashToken(token) });
+  if (token) await AuthSession.deleteOne({ tokenHash: hashToken(token), adminOnly: { $ne: true } });
 };
 
 const setSessionCookie = (req, res, token, session) => {
@@ -32,14 +33,21 @@ const startSession = async (req, res, user) => {
   const session = await AuthSession.create({
     userId: user._id,
     tokenHash: hashToken(token),
-    expiresAt: new Date(Date.now() + (user.role === 'admin' ? 30 : 180) * day),
+    expiresAt: new Date(Date.now() + 180 * day),
   });
   setSessionCookie(req, res, token, session);
   return session;
 };
 
-const renewSession = async (req, res, session, user) => {
-  if (user.role === 'admin' || session.expiresAt.getTime() - Date.now() > 179 * day) return true;
+const startAdminSession = user => AuthSession.create({
+  userId: user._id,
+  tokenHash: hashToken(randomBytes(32)),
+  adminOnly: true,
+  expiresAt: new Date(Date.now() + adminSessionSeconds * 1000),
+});
+
+const renewSession = async (req, res, session) => {
+  if (session.expiresAt.getTime() - Date.now() > 179 * day) return true;
   const expiresAt = new Date(Date.now() + 180 * day);
   const result = await AuthSession.updateOne(
     { _id: session._id, expiresAt: { $gt: new Date() } }, { expiresAt }
@@ -51,4 +59,4 @@ const renewSession = async (req, res, session, user) => {
 
 const clearSessionCookie = (req, res) => res.clearCookie(cookieName, cookieOptions(req));
 
-module.exports = { findCookieSession, revokeCookie, startSession, renewSession, clearSessionCookie };
+module.exports = { findCookieSession, revokeCookie, startSession, startAdminSession, adminSessionSeconds, renewSession, clearSessionCookie };

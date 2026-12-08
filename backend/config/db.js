@@ -67,18 +67,21 @@ const seedClasses = async () => {
 };
 
 const seedAdmin = async () => {
+  const adminEmail = process.env.ADMIN_LOGIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_LOGIN_PASSWORD;
+  if (!adminEmail || !password) return;
+
   try {
-    const adminEmail = 'admin@zealhealing.com';
     const existingAdmin = await User.findOne({ email: adminEmail });
     if (!existingAdmin) {
       await User.create({
         name: 'Zeal Admin',
         email: adminEmail,
-        password: 'Admin@123',
+        password,
         phone: '1234567890',
         role: 'admin',
       });
-      console.log('Admin user seeded: admin@zealhealing.com / Admin@123');
+      console.log('Admin user seeded.');
     } else {
       console.log('Admin user already exists.');
     }

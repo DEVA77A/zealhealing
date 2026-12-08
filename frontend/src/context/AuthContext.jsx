@@ -6,6 +6,39 @@ const AuthContext = createContext();
 
 export const useAuth = () => useContext(AuthContext);
 
+export const AdminAuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null);
+  const getToken = useCallback(() => user?.token || null, [user?.token]);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = setTimeout(() => setUser(null), Math.max(0, new Date(user.expiresAt).getTime() - Date.now()));
+    return () => clearTimeout(timer);
+  }, [user]);
+
+  const login = async (email, password) => {
+    const { data } = await axios.post('/api/auth/admin/login', { email, password });
+    setUser(data);
+    return data;
+  };
+
+  const logout = async () => {
+    try {
+      await axios.post('/api/auth/admin/logout', {}, {
+        headers: { Authorization: 'Bearer ' + getToken() },
+        timeout: 10000,
+      });
+      setUser(null);
+      return true;
+    } catch {
+      toast.error('Could not sign out. Please try again.');
+      return false;
+    }
+  };
+
+  return <AuthContext.Provider value={{ user, login, logout, getToken }}>{children}</AuthContext.Provider>;
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -46,15 +79,6 @@ export const AuthProvider = ({ children }) => {
     setAttempt(value => value + 1);
   };
 
-  /**
-   * Authenticate and persist the session.
-   *
-   * Note: this deliberately does NOT set the pricing country. Location is
-   * resolved after login by useLocationPrompt(), which prefers precise browser
-   * geolocation and only falls back to the coarse IP result. Applying the IP
-   * location here as well caused two competing updates and a visible price
-   * flip. The IP-derived `data.location` is still returned for callers.
-   */
   const login = async (email, password) => {
     const { data } = await axios.post('/api/auth/login', { email, password });
     setUser(data);

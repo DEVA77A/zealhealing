@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { motion } from 'framer-motion';
+import { useAuth } from '../context/AuthContext';
 import { usePricing } from '../context/PricingContext';
 import { FiClock, FiCheck, FiArrowRight, FiPhone, FiVideo, FiShield, FiStar } from 'react-icons/fi';
 
@@ -9,6 +10,7 @@ const AppointmentDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { getPrice, formatPrice } = usePricing();
+  const { user, loading: authLoading } = useAuth();
 
   const [selectedPkg, setSelectedPkg] = useState(null);
   const [relatedPkgs, setRelatedPkgs] = useState([]);
@@ -256,27 +258,33 @@ const AppointmentDetails = () => {
               </div>
             </div>
 
-            {/* Button */}
-            <button
-              onClick={() => navigate(`/checkout/${selectedPkg._id}`)}
-              style={{
-                position: 'relative', zIndex: 1, flexShrink: 0,
-                height: 48, padding: '0 28px',
-                borderRadius: 'var(--r-md)',
-                background: '#fff',
-                color: 'var(--clr-forest-900)',
-                border: 'none',
-                fontFamily: 'var(--font-body)',
-                fontSize: '0.9375rem', fontWeight: 700,
-                cursor: 'pointer',
-                transition: 'all 200ms ease',
-                display: 'flex', alignItems: 'center', gap: '8px',
-                whiteSpace: 'nowrap',
-                boxShadow: '0 4px 16px rgba(0,0,0,0.2)',
-              }}
-            >
-              Confirm & Continue to Payment <FiArrowRight style={{ strokeWidth: 2.5 }} />
-            </button>
+            <div style={{ position: 'relative', zIndex: 1 }}>
+              <button
+                onClick={() => navigate(`/checkout/${selectedPkg._id}`)}
+                style={{
+                  position: 'relative', zIndex: 1, flexShrink: 0,
+                  minHeight: 48, padding: '0 20px',
+                  borderRadius: 'var(--r-md)',
+                  background: '#fff',
+                  color: 'var(--clr-forest-900)',
+                  border: 'none',
+                  fontFamily: 'var(--font-body)',
+                  fontSize: '0.9375rem', fontWeight: 700,
+                  cursor: 'pointer',
+                  transition: 'all 200ms ease',
+                  display: 'flex', alignItems: 'center', gap: '8px',
+                  textAlign: 'left',
+                  boxShadow: '0 4px 16px rgba(0,0,0,0.2)',
+                }}
+              >
+                {!authLoading && !user ? 'Sign In or Register to Buy' : 'Confirm & Continue to Payment'} <FiArrowRight style={{ strokeWidth: 2.5 }} />
+              </button>
+              {!authLoading && !user && (
+                <p style={{ color: '#fff', fontSize: '0.8125rem', marginTop: 8 }}>
+                  An account is required to complete your purchase.
+                </p>
+              )}
+            </div>
           </motion.div>
         </div>
       </div>

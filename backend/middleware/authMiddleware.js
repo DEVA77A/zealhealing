@@ -17,7 +17,8 @@ const findLegacyUser = async (req) => {
   const decoded = readAccessToken(req);
   if (!decoded?.id || decoded.sid) return null;
   const user = await User.findById(decoded.id).select('-password');
-  if (!user || (user.passwordChangedAt && decoded.iat <= Math.floor(user.passwordChangedAt.getTime() / 1000))) return null;
+  if (!user || user.role === 'admin' ||
+      (user.passwordChangedAt && decoded.iat <= Math.floor(user.passwordChangedAt.getTime() / 1000))) return null;
   return user;
 };
 
@@ -25,8 +26,11 @@ const protect = async (req, res, next) => {
   try {
     const decoded = readAccessToken(req);
     if (decoded?.sid) {
-      const session = await AuthSession.exists({ _id: decoded.sid, userId: decoded.id, expiresAt: { $gt: new Date() } });
-      if (session) req.user = await User.findById(decoded.id).select('-password');
+      const session = await AuthSession.findOne({ _id: decoded.sid, userId: decoded.id, expiresAt: { $gt: new Date() } }).select('adminOnly');
+      if (session) {
+        const user = await User.findById(decoded.id).select('-password');
+        if (user && Boolean(session.adminOnly) === (user.role === 'admin')) req.user = user;
+      }
     } else if (decoded) {
       req.user = await findLegacyUser(req);
     } else {
@@ -34,7 +38,8 @@ const protect = async (req, res, next) => {
       // A tab with an expired bearer can continue only with its matching cookie.
       const stale = req.headers.authorization && readAccessToken(req, { ignoreExpiration: true });
       if (session && (!req.headers.authorization || stale?.sid === session.id)) {
-        req.user = await User.findById(session.userId).select('-password');
+        const user = await User.findById(session.userId).select('-password');
+        if (user && user.role !== 'admin') req.user = user;
       }
     }
     if (!req.user) return res.status(401).json({ message: 'Please sign in to continue.' });

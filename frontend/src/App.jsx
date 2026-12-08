@@ -1,10 +1,11 @@
-import { BrowserRouter as Router, Navigate, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Navigate, Outlet, Routes, Route, useLocation } from 'react-router-dom';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { PricingProvider } from './context/PricingContext';
-import { LocationPromptProvider } from './context/LocationPromptContext';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import BuyerLocationPrompt from './components/BuyerLocationPrompt';
+import { AdminAuthProvider, AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
+import { buyerReturnPath } from './utils/authReturnPath';
 
 // Layouts
 import Navbar from './components/Navbar';
@@ -39,18 +40,14 @@ import BookingCalendar from './pages/admin/BookingCalendar';
 
 const AppContent = () => {
   const location = useLocation();
-  const { user, loading, restoredSession, sessionError, retrySession } = useAuth();
+  const { user, loading, restoredSession } = useAuth();
   const isAuthRoute = ['/login', '/register', '/forgot-password', '/reset-password'].includes(location.pathname);
-  const isAdminRoute = location.pathname.startsWith('/admin');
-  const restoredHome = restoredSession && user ? (user.role === 'admin' ? '/admin' : '/') : null;
+  const isAdminRoute = /^\/admin(?:\/|$)/.test(location.pathname);
+  const restoredHome = restoredSession && user ? buyerReturnPath(location.state?.from) : null;
 
-  if (loading) return <main className="min-h-screen flex items-center justify-center" role="status">Checking your session…</main>;
-  if (sessionError) return (
-    <main className="min-h-screen flex flex-col gap-4 items-center justify-center px-6">
-      <p role="alert">We couldn’t check your session. Try connecting again.</p>
-      <button type="button" className="btn-primary px-5 py-3" onClick={retrySession}>Try again</button>
-    </main>
-  );
+  if (loading && ['/login', '/register'].includes(location.pathname)) {
+    return <main className="min-h-screen flex items-center justify-center" role="status">Checking your session…</main>;
+  }
 
   return (
     <div className="flex flex-col min-h-screen font-sans">
@@ -62,29 +59,30 @@ const AppContent = () => {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           
-          {/* Public / User Protected Routes */}
-          <Route path="/" element={<ProtectedRoute><Home /></ProtectedRoute>} />
-          <Route path="/sessions" element={<ProtectedRoute><CategorySelection /></ProtectedRoute>} />
-          <Route path="/classes" element={<ProtectedRoute><PackagesListing /></ProtectedRoute>} />
-          <Route path="/book/:id" element={<ProtectedRoute><AppointmentDetails /></ProtectedRoute>} />
+          <Route path="/" element={<Home />} />
+          <Route path="/sessions" element={<CategorySelection />} />
+          <Route path="/classes" element={<PackagesListing />} />
+          <Route path="/book/:id" element={<AppointmentDetails />} />
           <Route path="/checkout/:id" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
           <Route path="/payment" element={<ProtectedRoute><Payment /></ProtectedRoute>} />
           <Route path="/success/:id" element={<ProtectedRoute><PaymentSuccess /></ProtectedRoute>} />
-          <Route path="/about" element={<ProtectedRoute><About /></ProtectedRoute>} />
+          <Route path="/about" element={<About />} />
           <Route path="/profile" element={<ProtectedRoute><UserProfile /></ProtectedRoute>} />
           <Route path="/my-bookings" element={<ProtectedRoute><MyBookings /></ProtectedRoute>} />
 
-          {/* Admin Routes with Layout */}
-          <Route path="/admin" element={<ProtectedRoute adminOnly><AdminLayout /></ProtectedRoute>}>
-            <Route index element={<DashboardOverview />} />
-            <Route path="classes" element={<ClassManagement />} />
-            <Route path="classes/add" element={<AddEditClass />} />
-            <Route path="classes/edit/:id" element={<AddEditClass />} />
-            <Route path="bookings" element={<BookingManagement />} />
-            <Route path="users" element={<UserManagement />} />
-            <Route path="invoices" element={<InvoiceManagement />} />
-            <Route path="analytics" element={<SalesAnalytics />} />
-            <Route path="calendar" element={<BookingCalendar />} />
+          <Route path="/admin" element={<AdminAuthProvider><Outlet /></AdminAuthProvider>}>
+            <Route path="login" element={<Login isAdminMode />} />
+            <Route element={<ProtectedRoute adminOnly><AdminLayout /></ProtectedRoute>}>
+              <Route index element={<DashboardOverview />} />
+              <Route path="classes" element={<ClassManagement />} />
+              <Route path="classes/add" element={<AddEditClass />} />
+              <Route path="classes/edit/:id" element={<AddEditClass />} />
+              <Route path="bookings" element={<BookingManagement />} />
+              <Route path="users" element={<UserManagement />} />
+              <Route path="invoices" element={<InvoiceManagement />} />
+              <Route path="analytics" element={<SalesAnalytics />} />
+              <Route path="calendar" element={<BookingCalendar />} />
+            </Route>
           </Route>
         </Routes>
       </main>
@@ -97,16 +95,12 @@ const AppContent = () => {
 function App() {
   return (
     <PricingProvider>
-      {/* Owns the post-login location prompt. Sits inside PricingProvider
-          (it consumes usePricing) and outside Router so the fallback dialog
-          survives the post-login redirect. */}
-      <LocationPromptProvider>
-        <AuthProvider>
-          <Router>
-            <AppContent />
-          </Router>
-        </AuthProvider>
-      </LocationPromptProvider>
+      <AuthProvider>
+        <Router>
+          <AppContent />
+          <BuyerLocationPrompt />
+        </Router>
+      </AuthProvider>
     </PricingProvider>
   );
 }

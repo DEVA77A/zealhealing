@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { motion } from 'framer-motion';
+import { buyerReturnPath } from '../utils/authReturnPath';
 import { useAuth } from '../context/AuthContext';
-import { useLocationPrompt } from '../context/LocationPromptContext';
 import { usePricing } from '../context/PricingContext';
 import CountryPickerField from '../components/CountryPickerField';
 
@@ -12,19 +12,17 @@ const Register = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
-  // Tracks whether the visitor picked a country by hand. An explicit choice
-  // must win over device geolocation, which a VPN cannot influence.
-  const [countryChosen, setCountryChosen] = useState(false);
   const navigate = useNavigate();
+  const from = buyerReturnPath(useLocation().state?.from);
   const { register } = useAuth();
-  const { promptForLocation } = useLocationPrompt();
   const { country, currency, symbol, changeCountry, formatPrice, prices, loading: pricingLoading } = usePricing();
+
+  const isPurchase = from.startsWith('/checkout/') || from === '/payment';
 
   const handleChange = (e) => setFormData(p => ({ ...p, [e.target.name]: e.target.value }));
 
   /** Apply the chosen country immediately so the preview updates as you pick. */
   const handleCountryChange = (c) => {
-    setCountryChosen(true);
     changeCountry(c.country, c.currency, c.symbol, c.code);
   };
 
@@ -44,11 +42,7 @@ const Register = () => {
       await register(formData.name, formData.email, formData.phone, formData.password);
       toast.success('Welcome to Zeal Healing!');
 
-      // Only auto-detect when the visitor did not choose a country themselves.
-      // Registration signs the user in, so this still runs after auth succeeds.
-      if (!countryChosen) await promptForLocation();
-
-      navigate('/');
+      navigate(from, { replace: true });
     } catch (error) {
       toast.error(error.response?.data?.message || 'Registration failed');
       setLoading(false);
@@ -115,7 +109,7 @@ const Register = () => {
               Join Zeal Healing
             </h1>
             <p style={{ fontSize: '1rem', color: 'var(--clr-warm-gray)', lineHeight: 1.6 }}>
-              Create your account and begin your spiritual journey.
+              {isPurchase ? 'Create an account to complete your purchase. We’ll return you to checkout.' : 'Create your account and begin your spiritual journey.'}
             </p>
           </div>
 
@@ -209,7 +203,7 @@ const Register = () => {
 
           <p style={{ textAlign: 'center', fontSize: '0.9375rem', color: 'var(--clr-warm-gray)', marginTop: '24px' }}>
             Already have an account?{' '}
-            <Link to="/login" style={{ fontWeight: 600, color: 'var(--clr-forest-700)', transition: 'opacity 180ms ease' }}
+            <Link to="/login" state={{ from }} style={{ fontWeight: 600, color: 'var(--clr-forest-700)', transition: 'opacity 180ms ease' }}
               onMouseEnter={e => e.currentTarget.style.opacity = '0.7'}
               onMouseLeave={e => e.currentTarget.style.opacity = '1'}
             >

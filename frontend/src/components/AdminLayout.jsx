@@ -34,7 +34,7 @@ const AdminLayout = () => {
   const toggleSidebar = () => setSidebarOpen(prev => !prev);
   
   const handleLogout = async () => {
-    if (await logout()) navigate('/login', { replace: true });
+    if (await logout()) navigate('/admin/login', { replace: true });
   };
 
   const handleNavClick = () => {

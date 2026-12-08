@@ -43,6 +43,7 @@ const COUNTRY_KEY = 'selectedCountry';
 const CACHE_KEY = 'pricingCache';
 /** Spec: refresh cached rates every 12-24h. */
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_PRICING_COUNTRY = { ...DEFAULT_LOCATION, countryCode: DEFAULT_LOCATION.code };
 
 const FALLBACK_PRICES = {
   voice: { 15: 2000, 30: 4000, 45: 6000, 60: 8000 },
@@ -89,14 +90,8 @@ const writeStore = (key, value) => {
 const cacheIdentity = (pref) =>
   pref ? `${pref.currency || ''}|${pref.country || ''}` : 'auto';
 
-/**
- * A saved country is only authoritative when the user picked it themselves.
- *
- * Auto-detected values are re-checked on later visits, otherwise one bad first
- * guess (or a since-changed VPN/network) would be frozen in forever. Preferences
- * saved before this field existed count as auto-detected.
- */
-const isManualPreference = (pref) => Boolean(pref) && pref.source === 'manual';
+const isSavedPreference = (pref) => pref?.source === 'manual' || pref?.source === 'location';
+export const hasSavedPricingCountry = () => isSavedPreference(readStore(COUNTRY_KEY));
 
 export const PricingProvider = ({ children }) => {
   const [state, setState] = useState(INITIAL_STATE);
@@ -112,12 +107,11 @@ export const PricingProvider = ({ children }) => {
    * @param {boolean}     [options.useCache=true] hydrate from cache when fresh
    */
   const fetchPricing = useCallback(async (pref = null, { useCache = true } = {}) => {
-    // With no explicit preference, only reuse a saved country the user chose by
-    // hand. Anything auto-detected gets re-resolved server-side.
+    // Use INR until the visitor allows location or chooses another country.
     let target = pref;
     if (!target) {
       const saved = readStore(COUNTRY_KEY);
-      target = isManualPreference(saved) ? saved : null;
+      target = isSavedPreference(saved) ? saved : DEFAULT_PRICING_COUNTRY;
     }
     const identity = cacheIdentity(target);
     const seq = ++requestSeq.current;
@@ -175,8 +169,7 @@ export const PricingProvider = ({ children }) => {
         cachedAt: new Date().toISOString(),
       });
 
-      // Record an auto-detected result, but never overwrite a manual choice.
-      if (!isManualPreference(readStore(COUNTRY_KEY))) {
+      if (!hasSavedPricingCountry()) {
         writeStore(COUNTRY_KEY, {
           country: next.country,
           countryCode: next.countryCode,
@@ -194,9 +187,9 @@ export const PricingProvider = ({ children }) => {
       if (seq !== requestSeq.current) return null;
       console.error('Pricing fetch failed:', error.message);
 
-      // Last resort: any cached payload, however old, beats a blank price.
+      // A stale quote is only useful when it belongs to the requested currency.
       const cached = readStore(CACHE_KEY);
-      if (cached?.data) {
+      if (cached?.identity === identity && cached.data) {
         setState((prev) => ({ ...prev, ...cached.data, rateStale: true, loading: false }));
         return cached.data;
       }
@@ -233,7 +226,7 @@ export const PricingProvider = ({ children }) => {
   );
 
   /**
-   * Apply a location resolved by the detection chain (post-login geolocation).
+   * Apply a resolved location to the storefront.
    * @param {object} location { country, countryCode, currency, symbol, timezone, method }
    */
   const applyLocation = useCallback(
@@ -244,7 +237,7 @@ export const PricingProvider = ({ children }) => {
         currency: location.currency,
         symbol: location.symbol,
         countryCode: location.countryCode,
-        source: location.method === DETECTION_METHOD.MANUAL ? 'manual' : 'auto',
+        source: location.method === DETECTION_METHOD.GEOLOCATION ? 'location' : location.method === DETECTION_METHOD.MANUAL ? 'manual' : 'auto',
         savedAt: new Date().toISOString(),
       };
       writeStore(COUNTRY_KEY, pref);
@@ -270,7 +263,7 @@ export const PricingProvider = ({ children }) => {
     [changeCountry]
   );
 
-  /** Run detection and apply the result. Used immediately after login. */
+  /** Apply a location while exposing detection progress to consumers. */
   const detectAndApply = useCallback(
     async (location) => {
       setDetecting(true);

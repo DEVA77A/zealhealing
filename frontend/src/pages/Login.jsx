@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { motion } from 'framer-motion';
+import { adminReturnPath, buyerReturnPath } from '../utils/authReturnPath';
 import { useAuth } from '../context/AuthContext';
-import { useLocationPrompt } from '../context/LocationPromptContext';
 
 const FormField = ({ label, type, placeholder, value, onChange, required, children }) => (
   <div className="field-group">
@@ -22,55 +22,40 @@ const FormField = ({ label, type, placeholder, value, onChange, required, childr
   </div>
 );
 
-const Login = () => {
+const Login = ({ isAdminMode = false }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [isAdminMode, setIsAdminMode] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
-  const { promptForLocation } = useLocationPrompt();
 
-  const from = location.state?.from || '/';
+  const from = isAdminMode ? adminReturnPath(location.state?.from) : buyerReturnPath(location.state?.from);
+
+  const isPurchase = from.startsWith('/checkout/') || from === '/payment';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
 
     try {
-      const userData = await login(email, password);
+      await login(email, password);
 
       if (isAdminMode) {
-        if (userData.role !== 'admin') {
-          toast.error('Access denied. This account does not have admin privileges.');
-          setLoading(false);
-          return;
-        }
         toast.success('Welcome back, Admin!');
-        navigate('/admin', { replace: true });
+        navigate(from, { replace: true });
         return;
       }
 
-      const userRedirect = from.startsWith('/admin') ? '/' : from;
-
       toast.success('Welcome back!');
 
-      // Authentication has succeeded - only now do we ask for location, so the
-      // native permission prompt never appears before the user is signed in.
-      // Prices update in place through PricingContext, so navigating away while
-      // this resolves is safe.
-      await promptForLocation();
-
-      navigate(userRedirect, { replace: true });
+      navigate(from, { replace: true });
     } catch (error) {
       toast.error(error.response?.data?.message || 'Login failed. Please check your credentials.');
       setLoading(false);
     }
   };
-
-  const toggleMode = () => { setIsAdminMode(p => !p); setEmail(''); setPassword(''); };
 
   return (
     <div style={{
@@ -175,45 +160,6 @@ const Login = () => {
             <img src="/logo.png" alt="Zeal Healing" style={{ width: 52, height: 52, objectFit: 'contain', margin: '0 auto' }} />
           </div>
 
-          {/* Mode Toggle */}
-          <div style={{
-            display: 'flex',
-            background: 'var(--clr-forest-50)',
-            borderRadius: 'var(--r-lg)',
-            padding: '4px',
-            gap: '4px',
-            marginBottom: '32px',
-            border: '1px solid var(--clr-border)',
-          }}>
-            {[
-              { label: 'User Login', value: false },
-              { label: 'Admin Portal', value: true },
-            ].map(({ label, value }) => (
-              <button
-                key={label}
-                type="button"
-                id={`${label.toLowerCase().replace(' ', '-')}-toggle`}
-                onClick={() => { if (isAdminMode !== value) toggleMode(); }}
-                style={{
-                  flex: 1,
-                  height: 38,
-                  borderRadius: 'var(--r-md)',
-                  border: 'none',
-                  fontFamily: 'var(--font-body)',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 200ms ease',
-                  background: isAdminMode === value ? '#fff' : 'transparent',
-                  color: isAdminMode === value ? 'var(--clr-forest-700)' : 'var(--clr-warm-gray)',
-                  boxShadow: isAdminMode === value ? 'var(--shadow-xs)' : 'none',
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
           {/* Heading */}
           <motion.div
             key={isAdminMode ? 'admin' : 'user'}
@@ -234,7 +180,7 @@ const Login = () => {
               {isAdminMode ? 'Admin Access' : 'Welcome back'}
             </h1>
             <p style={{ fontSize: '1rem', color: 'var(--clr-warm-gray)', lineHeight: 1.6 }}>
-              {isAdminMode ? 'Restricted to authorized personnel only.' : 'Sign in to continue your journey.'}
+              {isAdminMode ? 'Restricted to authorized personnel only.' : isPurchase ? 'Sign in or create an account to complete your purchase. We’ll return you to checkout.' : 'Sign in to continue your journey.'}
             </p>
           </motion.div>
 
@@ -320,6 +266,7 @@ const Login = () => {
                 Don't have an account?{' '}
                 <Link
                   to="/register"
+                  state={{ from }}
                   style={{ fontWeight: 600, color: 'var(--clr-forest-700)', transition: 'opacity 180ms ease' }}
                   onMouseEnter={e => e.currentTarget.style.opacity = '0.7'}
                   onMouseLeave={e => e.currentTarget.style.opacity = '1'}
