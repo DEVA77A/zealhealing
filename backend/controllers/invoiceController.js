@@ -4,7 +4,10 @@ const { getCurrencyDecimals } = require('../services/currencyService');
 const PDFDocument = require('pdfkit');
 const Booking = require('../models/Booking');
 const Invoice = require('../models/Invoice');
+const mongoose = require('mongoose');
 const { GST_RATE } = require('../config/pricingConfig');
+const { findAdminUser } = require('../middleware/authMiddleware');
+const { verifyBookingAccessToken, readBookingToken } = require('../utils/bookingAccess');
 const fs = require('fs');
 const path = require('path');
 
@@ -26,16 +29,21 @@ const numberToWords = (num) => {
 
 // @desc    Generate Invoice PDF
 // @route   GET /api/invoice/:bookingId
-// @access  Private
+// @access  Public with valid booking token / Private Admin
 const generateInvoice = async (req, res) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.bookingId)) {
+      return res.status(404).json({ message: 'Booking not found' });
+    }
     const booking = await Booking.findById(req.params.bookingId).populate('userId', 'name email');
 
     if (!booking) {
       return res.status(404).json({ message: 'Booking not found' });
     }
 
-    if (req.user.role !== 'admin' && String(booking.userId?._id) !== req.user.id) {
+    const adminUser = await findAdminUser(req);
+    const hasGuestAccess = verifyBookingAccessToken(booking.id, readBookingToken(req));
+    if (!adminUser && !hasGuestAccess) {
       return res.status(403).json({ message: 'This invoice belongs to another customer.' });
     }
     if (booking.paidAt) {
@@ -174,8 +182,18 @@ const renderInvoice = (booking, invoice, output) => {
 
   // Left: Bill To
   doc.font('Helvetica-Bold').fontSize(9).fillColor(darkText).text('Bill To', 40, detailY);
-  doc.font('Helvetica-Bold').fontSize(10).text(booking.customerName, 40, detailY + 12);
-  doc.font('Helvetica').fontSize(9).fillColor(lightText).text(`Contact No. : ${booking.customerPhone}`, 40, detailY + 26);
+  doc.font('Helvetica-Bold').fontSize(10).text(booking.customerName, 40, detailY + 12, { width: 320 });
+  doc.font('Helvetica').fontSize(9).fillColor(lightText);
+  const billToLines = [];
+  if (booking.address) billToLines.push(booking.address);
+  const cityStatePin = [booking.district, booking.state].filter(Boolean).join(', ');
+  const regionLine = [cityStatePin, booking.pincode].filter(Boolean).join(' - ');
+  if (regionLine) billToLines.push(regionLine);
+  if (booking.country) billToLines.push(booking.country);
+  if (booking.customerPhone) billToLines.push(`Contact No. : ${booking.customerPhone}`);
+  if (booking.customerEmail) billToLines.push(`Email : ${booking.customerEmail}`);
+  billToLines.forEach((line) => doc.text(line, 40, doc.y + 1, { width: 320 }));
+  const leftBottomY = doc.y;
 
   // Right: Invoice Details
   doc.font('Helvetica-Bold').fontSize(9).fillColor(darkText).text('Invoice Details', 400, detailY, { width: 155, align: 'right' });
@@ -183,7 +201,7 @@ const renderInvoice = (booking, invoice, output) => {
   doc.text(`Date : ${new Date(invoice.createdAt || Date.now()).toLocaleDateString('en-GB').replace(/\//g, '-')}`, 400, detailY + 26, { width: 155, align: 'right' });
 
   // --- Table Header ---
-  const tableTop = detailY + 60;
+  const tableTop = Math.max(detailY + 60, leftBottomY + 18);
   doc.rect(40, tableTop, 515, 20).fillAndStroke(greenColor, greenColor);
 
   doc.font('Helvetica-Bold').fontSize(9).fillColor('white');

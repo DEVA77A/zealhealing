@@ -436,6 +436,11 @@ const BookingManagement = () => {
                  <div>
                    <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '1.5rem', fontWeight: 500, color: 'var(--clr-ink)', margin: 0 }}>Session Detail Config</h3>
                    <p style={{ fontSize: '0.75rem', color: 'var(--clr-warm-gray)', marginTop: '4px' }}>Client: {adminModal.customerName}</p>
+                   {(adminModal.address || adminModal.district || adminModal.pincode) && (
+                     <p style={{ fontSize: '0.75rem', color: 'var(--clr-warm-gray)', marginTop: '2px' }}>
+                       {[adminModal.address, [adminModal.district, adminModal.state].filter(Boolean).join(', '), adminModal.pincode, adminModal.country].filter(Boolean).join(', ')}
+                     </p>
+                   )}
                  </div>
                  <button 
                    onClick={() => setAdminModal(null)} 

@@ -1,6 +1,5 @@
 const express = require('express');
-const { getBookingById, getMyBookings } = require('../controllers/bookingController');
-const { protect } = require('../middleware/authMiddleware');
+const { getBookingById, lookupBooking } = require('../controllers/bookingController');
 const { getAvailableSlots } = require('../services/slotService');
 
 const router = express.Router();
@@ -19,8 +18,9 @@ router.get('/slots', async (req, res) => {
   }
 });
 
-router.post('/create', protect, (req, res) => res.status(410).json({ message: 'Use online checkout to book a session.' }));
-router.route('/mybookings').get(protect, getMyBookings);
-router.route('/:id').get(protect, getBookingById);
+router.post('/create', (req, res) => res.status(410).json({ message: 'Use online checkout to book a session.' }));
+router.post('/lookup', lookupBooking);
+router.get('/mybookings', (req, res) => res.status(410).json({ message: 'Customer accounts are no longer used. Use /track-booking to look up a booking.' }));
+router.route('/:id').get(getBookingById);
 
 module.exports = router;

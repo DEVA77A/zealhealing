@@ -3,6 +3,7 @@ const nodemailer = require('nodemailer');
 const Booking = require('../models/Booking');
 const Invoice = require('../models/Invoice');
 const { invoiceBuffer } = require('../controllers/invoiceController');
+const { buildTrackingUrl } = require('../utils/bookingAccess');
 
 const confirmationMessage = 'Your payment was successful. You’ll receive your appointment slot within 2–3 days.';
 const retryDelay = 10 * 60 * 1000;
@@ -22,7 +23,7 @@ const methods = [
         from: { name: 'Zeal Healing', address: process.env.EMAIL_USER },
         to: booking.customerEmail,
         subject: 'Your Zeal Healing payment was successful',
-        text: `Hi ${booking.customerName},\n\n${confirmationMessage}\n\nYour appointment invoice ${invoice.invoiceNumber} is attached.\n\nThank you,\nZeal Healing`,
+        text: `Hi ${booking.customerName},\n\n${confirmationMessage}\n\nBooking Reference: ${invoice.invoiceNumber}\nTrack your booking & download your invoice anytime:\n${buildTrackingUrl(booking.id)}\n\nYour appointment invoice ${invoice.invoiceNumber} is attached.\n\nThank you,\nZeal Healing`,
         attachments: [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdf }],
       });
     },

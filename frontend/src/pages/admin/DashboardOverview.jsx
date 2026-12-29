@@ -92,7 +92,7 @@ const DashboardOverview = () => {
           { label: 'Total Revenue', value: `₹${overview.totalRevenue.toLocaleString()}`, dark: true },
           { label: 'Monthly Revenue', value: `₹${overview.monthlyRevenue.toLocaleString()}`, dark: false },
           { label: 'Total Bookings', value: overview.totalBookings, dark: false },
-          { label: 'Total Users', value: overview.totalUsers, dark: false },
+          { label: 'Total Clients', value: overview.totalUsers, dark: false },
         ].map((item, idx) => (
           <div key={idx} style={{
             background: item.dark ? 'var(--clr-forest-700)' : '#fff',

@@ -1,3 +1,5 @@
+const mongoose = require('mongoose');
+const NodeCache = require('node-cache');
 const Booking = require('../models/Booking');
 const Invoice = require('../models/Invoice');
 const { isSlotAvailable } = require('../services/slotService');
@@ -5,6 +7,36 @@ const { sendClientBookingEmail } = require('../services/emailService');
 const { sendClientWhatsApp } = require('../services/whatsappService');
 const { createZoomMeeting } = require('../services/zoomService');
 const { GST_RATE } = require('../config/pricingConfig');
+const { findAdminUser } = require('../middleware/authMiddleware');
+const { createBookingAccessToken, verifyBookingAccessToken, readBookingToken } = require('../utils/bookingAccess');
+
+const lookupRateCache = new NodeCache({ stdTTL: 10 * 60, checkperiod: 120 });
+const LOOKUP_LIMIT = 15;
+
+const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const clientIp = (req) =>
+  (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+
+const phoneMatches = (stored, entered) => {
+  const s = digitsOnly(stored);
+  const e = digitsOnly(entered);
+  if (e.length < 7 || s.length < 7) return false;
+  if (s === e) return true;
+  return e.length >= 10 && s.length >= 10 && s.slice(-10) === e.slice(-10);
+};
+
+const toPublicBooking = (booking) => {
+  const obj = booking.toObject ? booking.toObject() : { ...booking };
+  delete obj.crystals;
+  delete obj.medicine;
+  delete obj.senderAccountNumber;
+  delete obj.paymentScreenshot;
+  delete obj.emailSentToAdmin;
+  delete obj.whatsappSentToAdmin;
+  return obj;
+};
 
 const getEndTime = (time, duration) => {
   const [hours, minutes] = time.split(':').map(Number);
@@ -39,18 +71,87 @@ const notifyScheduledBooking = async (booking) => {
   }
 };
 
-// @desc    Get booking by ID
+// @desc    Get booking by ID (admin or valid guest tracking token)
 // @route   GET /api/bookings/:id
-// @access  Private
+// @access  Public with valid booking token / Private Admin
 const getBookingById = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
-
-    if (booking && (req.user.role === 'admin' || String(booking.userId) === req.user.id)) {
-      res.json(booking);
-    } else {
-      res.status(404).json({ message: 'Booking not found' });
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: 'Booking not found' });
     }
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) {
+      return res.status(404).json({ message: 'Booking not found' });
+    }
+
+    const adminUser = await findAdminUser(req);
+    if (adminUser) {
+      return res.json(booking);
+    }
+
+    const token = readBookingToken(req);
+    if (verifyBookingAccessToken(booking.id, token)) {
+      return res.json(toPublicBooking(booking));
+    }
+
+    return res.status(404).json({ message: 'Booking not found' });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Look up a guest booking using Booking Reference + Email/Phone
+// @route   POST /api/bookings/lookup
+// @access  Public (rate-limited)
+const lookupBooking = async (req, res) => {
+  try {
+    const ipKey = `lookup:${clientIp(req)}`;
+    const attempts = (lookupRateCache.get(ipKey) || 0) + 1;
+    lookupRateCache.set(ipKey, attempts);
+    if (attempts > LOOKUP_LIMIT) {
+      return res.status(429).json({ message: 'Too many lookup attempts. Please wait a few minutes and try again.' });
+    }
+
+    const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
+    const contact = typeof req.body?.contact === 'string' ? req.body.contact.trim() : '';
+    if (!reference || !contact) {
+      return res.status(400).json({ message: 'Enter both your booking reference and email or phone number.' });
+    }
+
+    const notFound = () => res.status(404).json({
+      message: 'No matching booking found. Check your booking reference and email or phone number.',
+    });
+
+    const visibilityFilter = { $or: [{ paymentAmountMinor: { $exists: false } }, { paidAt: { $exists: true } }] };
+    const candidates = [];
+
+    if (mongoose.isValidObjectId(reference)) {
+      const byId = await Booking.findOne({ _id: reference, ...visibilityFilter });
+      if (byId) candidates.push(byId);
+    }
+    if (!candidates.length) {
+      const byInvoice = await Booking.findOne({
+        invoiceNumber: new RegExp(`^${escapeRegex(reference)}$`, 'i'),
+        ...visibilityFilter,
+      });
+      if (byInvoice) candidates.push(byInvoice);
+    }
+
+    const lowerContact = contact.toLowerCase();
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lowerContact);
+    const match = candidates.find((booking) =>
+      isEmail
+        ? String(booking.customerEmail || '').trim().toLowerCase() === lowerContact
+        : phoneMatches(booking.customerPhone, contact) || phoneMatches(booking.customerWhatsApp, contact)
+    );
+
+    if (!match) return notFound();
+
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      bookingId: match.id,
+      accessToken: createBookingAccessToken(match.id),
+    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -64,6 +165,18 @@ const getBookings = async (req, res) => {
     const query = {};
     if (req.query.userId) {
       query.userId = req.query.userId;
+    }
+    if (req.query.clientEmail) {
+      query.customerEmail = new RegExp(`^${escapeRegex(String(req.query.clientEmail).trim())}$`, 'i');
+    } else if (req.query.clientPhone) {
+      const digits = digitsOnly(req.query.clientPhone);
+      if (digits.length >= 7) {
+        const tail = digits.slice(-10);
+        query.$or = [
+          { customerPhone: new RegExp(tail.split('').join('\\D*')) },
+          { customerWhatsApp: new RegExp(tail.split('').join('\\D*')) },
+        ];
+      }
     }
     const bookings = await Booking.find(query).populate('userId', 'id name email').sort({ bookingDate: -1 });
     res.json(bookings);
@@ -219,6 +332,7 @@ const getMyBookings = async (req, res) => {
 
 module.exports = {
   getBookingById,
+  lookupBooking,
   getBookings,
   updateBookingStatus,
   deleteBooking,

@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'react-toastify';
 import { FiLock } from 'react-icons/fi';
-import { useAuth } from '../context/AuthContext';
 import { formatMoney } from '../utils/countryCurrency';
 
 let checkoutScript;
@@ -28,7 +27,6 @@ const loadCheckout = () => {
 
 const Payment = () => {
   const navigate = useNavigate();
-  const { getToken } = useAuth();
   const [checkout] = useState(() => {
     try {
       const data = JSON.parse(localStorage.getItem('pendingBooking'));
@@ -55,11 +53,11 @@ const Payment = () => {
     const controller = new AbortController();
     axios.post('/api/payment/quote', {
       attemptId, sessionId: checkout.package._id, countryCode: checkout.pricingContext?.countryCode,
-    }, { headers: { Authorization: 'Bearer ' + getToken() }, signal: controller.signal }).then(({ data }) => {
+    }, { signal: controller.signal }).then(({ data }) => {
       if (data.paid) {
         localStorage.removeItem('pendingBooking');
         localStorage.removeItem('razorpayReceipt:' + attemptId);
-        navigate(`/success/${data.bookingId}`, { replace: true });
+        navigate(`/success/${data.bookingId}${data.accessToken ? `?token=${encodeURIComponent(data.accessToken)}` : ''}`, { replace: true });
       } else {
         setQuote(data);
       }
@@ -67,19 +65,19 @@ const Payment = () => {
       if (!axios.isCancel(err)) setError(err.response?.data?.message || 'Could not load your GST bill.');
     });
     return () => controller.abort();
-  }, [attemptId, checkout, getToken, navigate, refresh]);
+  }, [attemptId, checkout, navigate, refresh]);
 
   const finish = (data) => {
     localStorage.removeItem('pendingBooking');
     localStorage.removeItem('razorpayReceipt:' + attemptId);
-    navigate(`/success/${data.bookingId}`, { replace: true });
+    navigate(`/success/${data.bookingId}${data.accessToken ? `?token=${encodeURIComponent(data.accessToken)}` : ''}`, { replace: true });
   };
 
   const verify = async (confirmation) => {
     setPaying(true);
     setError('');
     try {
-      const { data } = await axios.post('/api/payment/verify', confirmation, { headers: { Authorization: 'Bearer ' + getToken() } });
+      const { data } = await axios.post('/api/payment/verify', confirmation);
       finish(data);
     } catch (err) {
       setError(err.response?.data?.message || 'Payment confirmation is pending. Check the status again before trying another payment.');
@@ -99,7 +97,7 @@ const Payment = () => {
         customerDetails: checkout.customerDetails,
         amount: quote.amount,
         currency: quote.currency,
-      }, { headers: { Authorization: 'Bearer ' + getToken() } });
+      });
       if (order.paid) return finish(order);
       await loadCheckout();
       const instance = new window.Razorpay({

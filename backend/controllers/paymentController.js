@@ -8,6 +8,7 @@ const { getCountryByCode } = require('../config/countryCurrency');
 const { getExchangeRate, getCurrencyDecimals, convertPrice } = require('../services/currencyService');
 const { ensurePaidInvoice } = require('./invoiceController');
 const { deliverPaymentConfirmation } = require('../services/paymentConfirmation');
+const { createBookingAccessToken } = require('../utils/bookingAccess');
 
 const gateway = () => new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID,
@@ -26,11 +27,11 @@ const handleError = (res, error) => {
   return res.status(502).json({ message: 'Could not complete the Razorpay request. Please try again.' });
 };
 
-const checkoutId = (user, attemptId) => {
+const checkoutId = (attemptId) => {
   if (typeof attemptId !== 'string' || !/^[\da-f-]{36}$/i.test(attemptId)) {
     throw fail(400, 'Start checkout again to renew your payment session.');
   }
-  return createHash('sha256').update(user.id + ':' + attemptId).digest('hex').slice(0, 24);
+  return createHash('sha256').update('guest:' + attemptId).digest('hex').slice(0, 24);
 };
 
 const quote = async (body) => {
@@ -78,11 +79,12 @@ const publicQuote = (booking) => ({
   callType: booking.callType,
   paid: Boolean(booking.paidAt),
   bookingId: booking.paidAt ? booking.id : undefined,
+  accessToken: booking.paidAt ? createBookingAccessToken(booking.id) : undefined,
 });
 
 const getQuote = async (req, res) => {
   try {
-    const existing = await Booking.findById(checkoutId(req.user, req.body.attemptId));
+    const existing = await Booking.findById(checkoutId(req.body.attemptId));
     res.json(publicQuote(existing || await quote(req.body)));
   } catch (error) {
     handleError(res, error);
@@ -91,7 +93,7 @@ const getQuote = async (req, res) => {
 
 const createOrder = async (req, res) => {
   try {
-    const id = checkoutId(req.user, req.body.attemptId);
+    const id = checkoutId(req.body.attemptId);
     let booking = await Booking.findById(id);
     const price = booking || await quote(req.body);
     if (price.paidAt) return res.json(publicQuote(price));
@@ -100,14 +102,20 @@ const createOrder = async (req, res) => {
     }
     if (!booking) {
       const details = req.body.customerDetails || {};
-      const fields = ['customerName', 'customerEmail', 'customerPhone', 'customerWhatsApp', 'district', 'state', 'country', 'notes'];
+      const fields = ['customerName', 'customerEmail', 'customerPhone', 'customerWhatsApp', 'address', 'pincode', 'district', 'state', 'country', 'notes'];
       const contact = Object.fromEntries(fields.map(field => [field, typeof details[field] === 'string' ? details[field].trim() : '']));
+      if (!contact.customerName || !contact.address || !contact.district || !contact.state || !contact.country) {
+        throw fail(400, 'Complete your name and full address details in checkout.');
+      }
+      if (!/^[A-Za-z0-9][A-Za-z0-9\s-]{2,11}$/.test(contact.pincode)) {
+        throw fail(400, 'Enter a valid PIN / postal code in checkout.');
+      }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.customerEmail) ||
           ![contact.customerPhone, contact.customerWhatsApp].every(number => /^\+?[\d()\s-]{7,24}$/.test(number) && number.replace(/\D/g, '').length >= 7 && number.replace(/\D/g, '').length <= 15)) {
         throw fail(400, 'Enter a valid email address and mobile number in checkout.');
       }
       try {
-        booking = await Booking.create({ ...contact, ...price, _id: id, userId: req.user.id, paymentMethod: 'Razorpay' });
+        booking = await Booking.create({ ...contact, ...price, _id: id, paymentMethod: 'Razorpay' });
       } catch (error) {
         if (error.name === 'ValidationError') throw fail(400, 'Complete your contact details in checkout.');
         if (error.code !== 11000) throw error;
@@ -164,7 +172,7 @@ const verifyPayment = async (req, res) => {
     if (typeof razorpay_order_id !== 'string' || typeof razorpay_payment_id !== 'string') {
       throw fail(400, 'Missing payment verification fields.');
     }
-    const booking = await Booking.findOne({ razorpayOrderId: razorpay_order_id, userId: req.user.id });
+    const booking = await Booking.findOne({ razorpayOrderId: razorpay_order_id });
     if (!booking) throw fail(404, 'Payment order not found.');
     if (!signed(booking.razorpayOrderId + '|' + razorpay_payment_id, razorpay_signature, process.env.RAZORPAY_KEY_SECRET)) {
       throw fail(400, 'Invalid payment signature.');

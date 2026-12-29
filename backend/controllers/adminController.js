@@ -3,6 +3,13 @@ const User = require('../models/User');
 const Invoice = require('../models/Invoice');
 const Class = require('../models/Class');
 
+const clientKeyForBooking = (booking) => {
+  const email = String(booking.customerEmail || '').trim().toLowerCase();
+  if (email) return `email:${email}`;
+  const phone = String(booking.customerPhone || booking.customerWhatsApp || '').replace(/\D/g, '');
+  return phone ? `phone:${phone.slice(-10)}` : `booking:${booking._id}`;
+};
+
 // @desc    Get dashboard statistics
 // @route   GET /api/admin/stats
 // @access  Private/Admin
@@ -11,18 +18,17 @@ const getDashboardStats = async (req, res) => {
     const range = req.query.range || 'all';
     
     let bookingFilter = { $or: [{ paymentAmountMinor: { $exists: false } }, { paidAt: { $exists: true } }] };
-    let userFilter = { role: 'user' };
     
     if (range !== 'all') {
       const days = parseInt(range);
       const d = new Date();
       d.setDate(d.getDate() - days);
       bookingFilter.bookingDate = { $gte: d };
-      userFilter.createdAt = { $gte: d };
     }
 
-    const totalUsers = await User.countDocuments(userFilter);
-    const totalBookings = await Booking.countDocuments(bookingFilter);
+    const visibleBookings = await Booking.find(bookingFilter).select('customerEmail customerPhone customerWhatsApp');
+    const totalUsers = new Set(visibleBookings.map(clientKeyForBooking)).size;
+    const totalBookings = visibleBookings.length;
     const totalClasses = await Class.countDocuments();
     
     // Revenue calculations for the selected range
@@ -130,7 +136,54 @@ const getDashboardStats = async (req, res) => {
   }
 };
 
-// @desc    Get all users
+// @desc    Get guest clients grouped from bookings
+// @route   GET /api/admin/clients
+// @access  Private/Admin
+const getClients = async (req, res) => {
+  try {
+    const bookings = await Booking.find({
+      $or: [{ paymentAmountMinor: { $exists: false } }, { paidAt: { $exists: true } }],
+    }).sort({ bookingDate: -1 });
+
+    const clientsMap = new Map();
+    for (const booking of bookings) {
+      const key = clientKeyForBooking(booking);
+      let client = clientsMap.get(key);
+      if (!client) {
+        client = {
+          _id: key,
+          name: booking.customerName,
+          email: booking.customerEmail,
+          phone: booking.customerPhone,
+          whatsapp: booking.customerWhatsApp,
+          address: booking.address || '',
+          pincode: booking.pincode || '',
+          district: booking.district || '',
+          state: booking.state || '',
+          country: booking.country || '',
+          totalBookings: 0,
+          totalSpending: 0,
+          firstBookingDate: booking.bookingDate || booking.createdAt,
+          lastBookingDate: booking.bookingDate || booking.createdAt,
+        };
+        clientsMap.set(key, client);
+      }
+      client.totalBookings += 1;
+      if (booking.paymentStatus === 'Completed') {
+        client.totalSpending += (booking.totalAmount || booking.convertedAmount || booking.price || 0);
+      }
+      const date = booking.bookingDate || booking.createdAt;
+      if (date && date < client.firstBookingDate) client.firstBookingDate = date;
+      if (date && date > client.lastBookingDate) client.lastBookingDate = date;
+    }
+
+    res.json(Array.from(clientsMap.values()));
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Get all users (legacy archived customer accounts)
 // @route   GET /api/admin/users
 // @access  Private/Admin
 const getUsers = async (req, res) => {
@@ -184,6 +237,7 @@ const getInvoices = async (req, res) => {
 
 module.exports = {
   getDashboardStats,
+  getClients,
   getUsers,
   deleteUser,
   getInvoices,

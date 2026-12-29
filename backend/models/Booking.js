@@ -42,6 +42,12 @@ const bookingSchema = mongoose.Schema(
       type: String,
       required: true,
     },
+    address: {
+      type: String,
+    },
+    pincode: {
+      type: String,
+    },
     district: {
       type: String,
       required: true,

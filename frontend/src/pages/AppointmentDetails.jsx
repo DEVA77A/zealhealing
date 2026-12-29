@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { motion } from 'framer-motion';
-import { useAuth } from '../context/AuthContext';
 import { usePricing } from '../context/PricingContext';
 import { FiClock, FiCheck, FiArrowRight, FiPhone, FiVideo, FiShield, FiStar } from 'react-icons/fi';
 
@@ -10,7 +9,6 @@ const AppointmentDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { getPrice, formatPrice } = usePricing();
-  const { user, loading: authLoading } = useAuth();
 
   const [selectedPkg, setSelectedPkg] = useState(null);
   const [relatedPkgs, setRelatedPkgs] = useState([]);
@@ -277,13 +275,11 @@ const AppointmentDetails = () => {
                   boxShadow: '0 4px 16px rgba(0,0,0,0.2)',
                 }}
               >
-                {!authLoading && !user ? 'Sign In or Register to Buy' : 'Confirm & Continue to Payment'} <FiArrowRight style={{ strokeWidth: 2.5 }} />
+                Continue to Checkout <FiArrowRight style={{ strokeWidth: 2.5 }} />
               </button>
-              {!authLoading && !user && (
-                <p style={{ color: '#fff', fontSize: '0.8125rem', marginTop: 8 }}>
-                  An account is required to complete your purchase.
-                </p>
-              )}
+              <p style={{ color: 'rgba(255,255,255,0.75)', fontSize: '0.8125rem', marginTop: 8 }}>
+                No account or password needed — just enter your contact details.
+              </p>
             </div>
           </motion.div>
         </div>

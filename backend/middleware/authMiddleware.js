@@ -49,6 +49,15 @@ const protect = async (req, res, next) => {
   }
 };
 
+const findAdminUser = async (req) => {
+  const decoded = readAccessToken(req);
+  if (!decoded?.sid) return null;
+  const session = await AuthSession.findOne({ _id: decoded.sid, userId: decoded.id, adminOnly: true, expiresAt: { $gt: new Date() } }).select('adminOnly');
+  if (!session) return null;
+  const user = await User.findById(decoded.id).select('-password');
+  return user && user.role === 'admin' ? user : null;
+};
+
 const admin = (req, res, next) => {
   if (req.user && req.user.role === 'admin') {
     next();
@@ -57,4 +66,4 @@ const admin = (req, res, next) => {
   }
 };
 
-module.exports = { protect, admin, findLegacyUser, readAccessToken };
+module.exports = { protect, admin, findLegacyUser, findAdminUser, readAccessToken };
